@@ -52,12 +52,12 @@ Podrobné zapojení a historie ladění: [hardware/wiring-notes.md](hardware/wir
 
 | Pin | Barva T568B | Funkce | Využití |
 |---|---|---|---|
-| 2 | Oranžová | Stykač2 / GPIO14 | Stavová LED (1Hz blikání) |
 | 4 | Modrá | Stykač1 / GPIO13 | SSR PWM → ACE PWM010 PWM– |
 | 5 | Bílo-modrá | 24V DC | ACE PWM010 napájení (+24V a +PWM) |
-| 6 | Zelená | SSR / GPIO12 | ❌ vadný GPIO, nepoužíván |
 
 ## ACE PWM010 – zapojení svorek
+
+![hardware/ace.jpg](hardware/ace.jpg)
 
 Svorkovnice zleva doprava: `[+OUT] [-OUT] [-24V] [+24V] [+PWM] [-PWM]`
 
