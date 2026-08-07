@@ -1,0 +1,382 @@
+# ════════════════════════════════════════════════════════════════
+# Aku EMS – RGC3P  |  DIN module SB  |  ACE PWM010  |  Carlo Gavazzi RGC3P60V20EDP
+# GPIO13 = SSR výstup (LEDC 2kHz) → pin 4 RJ45 → ACE PWM010 PWM– (NPN-OC)
+#   PWM010 PWM+ propojen s 24V+ (dedikované napájení, NE signál!)
+# GPIO14 = stavová LED (pin 2 RJ45, jinak nevyužito) – 1Hz blikání pro obsluhu
+# GPIO12 = vadný, nepoužíván
+# ────────────────────────────────────────────────────────────────
+# Verze: 3.3  |  2026-08-04
+# v3.3: Vrácen stavový LED indikátor na GPIO14 (samostatná 1Hz PWM,
+#       oddělená od 2kHz výkonového PWM na GPIO13, které je pro oko
+#       neviditelné). Opravena "NA" chyba u Verze firmware (chybělo
+#       publish_state). Číslo verze nyní v substitutions – edituj
+#       jen na jednom místě nahoře.
+# v3.2: GP8101S vyřazen z projektu, nahrazen ACE PWM010, LEDC 2kHz,
+#       objeveno a opraveno správné NPN-OC zapojení (PWM– = signál,
+#       PWM+ = pevných 24V), odstraněna softwarová inverze
+# v3.1: Ladění frekvence LEDC pro GP8101S (neúspěšné, viz CHANGELOG)
+# v3.0: Přidáno logování, verzování, zobrazení verze na webu
+#
+# Podrobná historie: docs/CHANGELOG.md
+# Zapojení: hardware/wiring-notes.md
+# ════════════════════════════════════════════════════════════════
+
+substitutions:
+  fw_version: "3.3"
+
+esphome:
+  name: rgc3p-ems
+  friendly_name: Aku EMS – RGC3P
+  min_version: 2025.5.0
+  project:
+    name: "ok1hra.aku-ems-rgc3p"
+    version: "${fw_version}"
+  on_boot:
+    priority: -10
+    then:
+      - output.turn_on: ssr
+      - output.set_level:
+          id: ssr
+          level: 0.0
+      - output.turn_on: led_status
+      - output.set_level:
+          id: led_status
+          level: 0.0
+      - text_sensor.template.publish:
+          id: firmware_version
+          state: "${fw_version}"
+      - logger.log:
+          level: INFO
+          format: "════════════════════════════════════"
+      - logger.log:
+          level: INFO
+          format: "Aku EMS RGC3P v${fw_version} startuje"
+      - logger.log:
+          level: INFO
+          format: "GPIO13 LEDC 2kHz | SSR výstup = 0.0"
+      - logger.log:
+          level: INFO
+          format: "════════════════════════════════════"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+api:
+
+ota:
+  - platform: esphome
+
+web_server:
+  port: 80
+
+ethernet:
+  type: LAN8720
+  mdc_pin: GPIO23
+  mdio_pin: GPIO18
+  clk:
+    mode: CLK_OUT
+    pin: 17
+  phy_addr: 0
+
+# ─── Globální proměnné ───────────────────────────────────────────
+globals:
+  - id: pid_output_temp_value
+    type: float
+    initial_value: '0.0'
+  - id: reg_soc_value
+    type: float
+    initial_value: '0.0'
+  - id: full_soc_reached
+    type: bool
+    initial_value: 'false'
+
+# ─── Entity z Home Assistant ─────────────────────────────────────
+sensor:
+  - platform: homeassistant
+    id: soc_ha
+    entity_id: sensor.victron_system_battery_soc_2
+    internal: true
+    on_value:
+      then:
+        - number.set:
+            id: soc_value
+            value: !lambda 'return x;'
+        - lambda: |-
+            ESP_LOGD("SOC", "Nová hodnota SOC z HA: %.1f%%", x);
+
+  - platform: homeassistant
+    id: temp
+    entity_id: sensor.teplota_kotelna_p_aku
+    internal: true
+    on_value:
+      then:
+        - lambda: |-
+            ESP_LOGD("TEMP", "Teplota AKU: %.1f°C", x);
+
+  - platform: template
+    name: "SSR Level"
+    id: ssr_level_sensor
+    unit_of_measurement: ""
+    update_interval: 1s
+    lambda: return id(total_power).state;
+
+# ─── Textové senzory ──────────────────────────────────────────────
+text_sensor:
+  - platform: template
+    name: "Verze firmware"
+    id: firmware_version
+    icon: "mdi:tag"
+
+# ─── OUTPUT ──────────────────────────────────────────────────────
+output:
+  # GPIO13 = LEDC 2kHz → pin 4 RJ45 → ACE PWM010 PWM– (výkonové PWM)
+  # 2kHz je pro lidské oko neviditelné, proto samostatná LED níže
+  - platform: ledc
+    pin:
+      number: GPIO13
+    id: ssr
+    frequency: 2000 Hz
+
+  # GPIO14 = stavová LED (pin 2 RJ45, jinak nevyužito)
+  # Nízká frekvence 1Hz – VIDITELNÉ blikání, nezávislé na výkonovém PWM
+  - platform: slow_pwm
+    pin:
+      number: GPIO14
+    id: led_status
+    period: 1s
+
+  # Výstup PID termostatu
+  - platform: template
+    id: pid_output_temp
+    type: float
+    write_action:
+      - lambda: |-
+          if (id(pid_temp_enable).state) {
+            id(pid_output_temp_value) = state;
+          } else {
+            id(pid_output_temp_value) = 0.0f;
+          }
+          float combined = std::max(id(pid_output_temp_value), id(reg_soc_value));
+          id(total_power).publish_state(combined);
+          float lvl = (combined < 0.02f) ? 0.0f : combined;
+          id(ssr).set_level(lvl);
+          ESP_LOGI("PID", "PID výstup=%.2f | combined=%.2f | SSR=%.2f",
+            state, combined, lvl);
+
+# ─── ČÍSELNÉ VSTUPY ──────────────────────────────────────────────
+number:
+  - platform: template
+    name: "SOC"
+    id: soc_value
+    min_value: 0.0
+    max_value: 100.0
+    step: 0.1
+    mode: box
+    optimistic: true
+    initial_value: 0.0
+
+  - platform: template
+    name: "POWER OUT"
+    id: total_power
+    min_value: 0.0
+    max_value: 1.0
+    step: 0.01
+    mode: slider
+    optimistic: true
+    initial_value: 0.0
+    on_value:
+      - lambda: |-
+          float lvl = (x < 0.02f) ? 0.0f : x;
+          id(ssr).set_level(lvl);
+          ESP_LOGI("MANUAL", "Manuální POWER OUT=%.2f | SSR=%.2f", x, lvl);
+
+  - platform: template
+    name: "SOC THRESHOLD"
+    id: soc_threshold
+    min_value: 0.0
+    max_value: 100.0
+    step: 0.1
+    mode: slider
+    optimistic: true
+    initial_value: 80.0
+
+  - platform: template
+    name: "SOC KEEP"
+    id: soc_keep
+    min_value: 0.0
+    max_value: 100.0
+    step: 0.1
+    mode: slider
+    optimistic: true
+    initial_value: 85.0
+
+  - platform: template
+    name: "SOC SPREAD"
+    id: soc_spread
+    min_value: 0.0
+    max_value: 5.0
+    step: 0.1
+    mode: slider
+    optimistic: true
+    initial_value: 2.0
+
+# ─── HLAVNÍ SMYČKA (každé 2s) ────────────────────────────────────
+interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          float soc    = id(soc_value).state;
+          float keep   = id(soc_keep).state;
+          float spread = id(soc_spread).state;
+
+          // SOC flag
+          if (soc >= 100.0f) {
+            if (!id(full_soc_reached)) {
+              ESP_LOGI("SOC", "SOC dosáhl 100%% – regulace SOC aktivována");
+            }
+            id(full_soc_reached) = true;
+            id(soc_flag).publish_state(true);
+          }
+          if (soc < id(soc_threshold).state) {
+            if (id(full_soc_reached)) {
+              ESP_LOGI("SOC", "SOC klesl pod threshold %.1f%% – regulace SOC deaktivována", id(soc_threshold).state);
+            }
+            id(full_soc_reached) = false;
+            id(soc_flag).publish_state(false);
+          }
+
+          // SOC regulace
+          if (!id(full_soc_reached) || !id(reg_soc_enable).state) {
+            id(reg_soc_value) = 0.0f;
+          } else {
+            float low  = keep - spread;
+            float high = keep + spread;
+            if (soc <= low) {
+              id(reg_soc_value) = 0.0f;
+            } else if (soc >= high) {
+              id(reg_soc_value) = 1.0f;
+            } else if (soc < keep) {
+              id(reg_soc_value) = 0.5f * ((soc - low) / (keep - low));
+            } else {
+              id(reg_soc_value) = 0.5f + 0.5f * ((soc - keep) / (high - keep));
+            }
+          }
+
+          // Kombinace – vyhrává vyšší
+          if (id(reg_soc_enable).state || id(pid_temp_enable).state) {
+            float combined = std::max(id(pid_output_temp_value), id(reg_soc_value));
+            id(total_power).publish_state(combined);
+            float lvl = (combined < 0.02f) ? 0.0f : combined;
+            id(ssr).set_level(lvl);
+          }
+
+          // LED stavový indikátor (GPIO14) – nezávisle na zdroji řízení výkonu
+          // 2kHz na GPIO13 je pro oko neviditelné, proto samostatná pomalá LED
+          float pwr = id(total_power).state;
+          if (pwr < 0.02f) {
+            id(led_status).set_level(0.0f);   // vypnuto
+          } else if (pwr >= 0.95f) {
+            id(led_status).set_level(1.0f);   // plný výkon – svítí trvale
+          } else {
+            id(led_status).set_level(0.5f);   // reguluje – bliká 1Hz
+          }
+
+          // Logování stavu každé 2s
+          ESP_LOGI("EMS",
+            "SOC=%.1f%%(keep=%.0f±%.0f thr=%.0f) | TEMP=%.1f°C | POWER=%.2f | PID=%.2f | REG_SOC=%.2f | FLAG=%s | SOC_EN=%s | PID_EN=%s",
+            soc, keep, spread, id(soc_threshold).state,
+            id(temp).state,
+            id(total_power).state,
+            id(pid_output_temp_value),
+            id(reg_soc_value),
+            id(full_soc_reached) ? "ON" : "OFF",
+            id(reg_soc_enable).state ? "ON" : "OFF",
+            id(pid_temp_enable).state ? "ON" : "OFF"
+          );
+
+# ─── PŘEPÍNAČE ───────────────────────────────────────────────────
+switch:
+  - platform: template
+    name: "Regulace podle teploty"
+    id: pid_temp_enable
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - climate.control:
+          id: water_heater_pid
+          mode: HEAT
+      - logger.log:
+          level: INFO
+          format: "Regulace podle teploty: ZAPNUTA"
+    turn_off_action:
+      - climate.control:
+          id: water_heater_pid
+          mode: "OFF"
+      - globals.set:
+          id: pid_output_temp_value
+          value: '0.0'
+      - logger.log:
+          level: INFO
+          format: "Regulace podle teploty: VYPNUTA"
+
+  - platform: template
+    name: "Regulace podle SOC"
+    id: reg_soc_enable
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - logger.log:
+          level: INFO
+          format: "Regulace podle SOC: ZAPNUTA"
+    turn_off_action:
+      - globals.set:
+          id: reg_soc_value
+          value: '0.0'
+      - logger.log:
+          level: INFO
+          format: "Regulace podle SOC: VYPNUTA"
+
+  - platform: template
+    name: "SOC 100% FLAG"
+    id: soc_flag
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - globals.set:
+          id: full_soc_reached
+          value: 'true'
+      - logger.log:
+          level: INFO
+          format: "SOC 100% FLAG: nastaven – regulace SOC aktivní"
+    turn_off_action:
+      - globals.set:
+          id: full_soc_reached
+          value: 'false'
+      - logger.log:
+          level: INFO
+          format: "SOC 100% FLAG: resetován – SOC pod threshold"
+
+# ─── PID TERMOSTAT ───────────────────────────────────────────────
+climate:
+  - platform: pid
+    name: "Termostat AKU"
+    id: water_heater_pid
+    sensor: temp
+    default_target_temperature: 65.0
+    heat_output: pid_output_temp
+    visual:
+      min_temperature: 20
+      max_temperature: 95
+    control_parameters:
+      kp: 0.33035
+      ki: 0.00038
+      kd: 71.20722
+      min_integral: -1.0
+      max_integral: 1.0
+      output_averaging_samples: 3
+      derivative_averaging_samples: 3
