@@ -1,6 +1,7 @@
 # Aku EMS – RGC3P
 
 **Energy Management System pro akumulační nádrž s 3-fázovým SSR relé Carlo Gavazzi RGC3P60V20EDP**
+
 Tato uprava vychází z projektu [DIN module SOLARBEAM](https://remoteqth.com/w/doku.php?id=din-module-sb) a [esphome-solarbeam-version-linear-regulation.yaml](https://github.com/ok1hra/eth-din-dev-kit/blob/main/esphome-solarbeam-version-linear-regulation.yaml)
 
 ## Popis
@@ -14,7 +15,7 @@ Systém reguluje výkon topné spirály akumulační nádrže Dražice s [TPK 21
 | Řídící jednotka | DIN module SB (ESP32) | ✅ funkční (GPIO12 vadný, GPIO13 funkční) |
 | 3-fázové SSR | Carlo Gavazzi RGC3P60V20EDP | ✅ funkční |
 | PWM → 0–10V převodník | ACE Automation PWM010 | ✅ funkční |
-| Napájení | Meanwell 24V DC | ✅ funkční |
+| Napájení | 24V DC [MEAN WELL HDR-30-24](https://www.gme.cz/v/1507412/mean-well-hdr-30-24-spinany-zdroj-na-din-listu) | ✅ funkční |
 | Baterie/invertor | Victron Cerbo GX | ✅ online (sfstar/hass-victron) |
 | Teplotní senzor | MQTT sensor (Kotelna P AKU) | ✅ funkční |
 
