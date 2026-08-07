@@ -57,7 +57,7 @@ Podrobné zapojení a historie ladění: [hardware/wiring-notes.md](hardware/wir
 
 ## ACE PWM010 – zapojení svorek
 
-![hardware/ace.jpg](hardware/ace.jpg)
+![ace](hardware/ACE.jpg)
 
 Svorkovnice zleva doprava: `[+OUT] [-OUT] [-24V] [+24V] [+PWM] [-PWM]`
 
