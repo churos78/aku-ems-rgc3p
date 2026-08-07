@@ -8,7 +8,7 @@ Od verze 3.3 existuje firmware jako jediný soubor `firmware/rgc3p-ems.yaml` –
 - Číslo verze nyní centrálně v `substitutions: fw_version` – edituje se na jednom místě, propaguje se do `project.version`, log zprávy i webového senzoru
 
 ## v3.2 (2025-08)
-- GP8101S definitivně vyřazen z projektu (druhý modul poškozen)
+- GP8101S definitivně vyřazen z projektu
 - Nahrazen ACE Automation PWM010 (PWM → 0–10V převodník, DIN lišta)
 - LEDC frekvence upravena na 2000 Hz (doporučeno výrobcem PWM010, rozsah 50 Hz–2 kHz)
 - Identifikováno a opraveno NPN-OC zapojení: **PWM– = signál** (GPIO13 open-collector), **PWM+ = pevných 24V** (propojeno s +24V svorkou modulu)
@@ -45,9 +45,7 @@ Od verze 3.3 existuje firmware jako jediný soubor `firmware/rgc3p-ems.yaml` –
 
 Projekt původně počítal s DFRobot GP8101S (DFR1036) jako PWM→0-10V převodníkem. Po opakovaných problémech byl nahrazen ACE PWM010. Klíčová zjištění, ponechána pro budoucí referenci:
 
-1. **První modul** – při zpětné analýze pravděpodobně poškozen hroty multimetru při testovacím měření přímo na DPS (modul byl před měřením prokazatelně funkční, takže odpor 2k7 zapájený na DPS zkrat nezpůsobil, jak se předpokládalo původně).
-2. **Druhý modul** – při zapojení s odporem 2k7 zapájeným přímo na DPS došlo při zasunutí konektoru k viditelnému jiskření → vadné zapojení, modul vykazoval interní zkrat mezi VOUT+ a GND.
-3. **Napěťová specifikace** – GP8101S VCC vyžaduje 3,3–5V, ne 24V. Přímé napájení z RJ45 24V (jak bylo zapojeno) bylo mimo specifikaci a pravděpodobně přispělo k degradaci modulu.
-4. **PWM hrany** – open-collector výstup DIN module SB s interním pull-up 10kΩ nedává dostatečně strmé hrany pro spolehlivou detekci PWM u GP8101S (RC zkreslení náběžné hrany přes pull-up odpor); multimetr navíc na PWM signálu ukazuje průměrné napětí, ne špičkové, což vedlo k mylné interpretaci naměřených hodnot během ladění.
-
+1. **První modul** – při zapojení s odporem 2k7 zapájeným přímo na DPS došlo při zasunutí konektoru k viditelnému jiskření → vadné zapojení, modul vykazoval interní zkrat mezi VOUT+ a GND. Při zpětné analýze pravděpodobně poškozen hroty multimetru při testovacím měření přímo na DPS (modul byl před měřením prokazatelně funkční, takže odpor 2k7 zapájený na DPS zkrat nezpůsobil, jak se předpokládalo původně).
+2. **Napěťová specifikace** – GP8101S VCC vyžaduje 3,3–5V, ne 24V. Přímé napájení z RJ45 24V (jak bylo zapojeno) bylo mimo specifikaci a pravděpodobně přispělo k degradaci modulu.
+3. **PWM hrany** – open-collector výstup DIN module SB s interním pull-up 10kΩ nedává dostatečně strmé hrany pro spolehlivou detekci PWM u GP8101S (RC zkreslení náběžné hrany přes pull-up odpor); multimetr navíc na PWM signálu ukazuje průměrné napětí, ne špičkové, což vedlo k mylné interpretaci naměřených hodnot během ladění.
 **Poučení:** pro PWM→0-10V převod s open-collector (NPN-OC) výstupem je vhodnější průmyslový modul navržený přímo pro NPN-OC/PNP PWM vstup (jako ACE PWM010), ne DAC modul primárně určený pro I²C nebo přímé logické PWM (0–3,3V/5V, push-pull).
