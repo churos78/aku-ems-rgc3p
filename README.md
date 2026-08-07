@@ -1,10 +1,11 @@
 # Aku EMS – RGC3P
 
 **Energy Management System pro akumulační nádrž s 3-fázovým SSR relé Carlo Gavazzi RGC3P60V20EDP**
+Tato uprava vychází z projektu [DIN module SOLARBEAM](https://remoteqth.com/w/doku.php?id=din-module-sb) a [esphome-solarbeam-version-linear-regulation.yaml](https://github.com/ok1hra/eth-din-dev-kit/blob/main/esphome-solarbeam-version-linear-regulation.yaml)
 
 ## Popis
 
-Systém reguluje výkon topné spirály akumulační nádrže (bojleru) pomocí 3-fázového SSR relé s fázovým řízením. Řídící jednotka ESP32 (DIN module SB) komunikuje s Home Assistant a čte data z Victron Cerbo GX přes sfstar/hass-victron integraci.
+Systém reguluje výkon topné spirály akumulační nádrže Dražice s [TPK 210–12/9 kW](https://www.dzd.cz/prislusenstvi/pro-ohrev-vody/elektricka-topna-jednotka-tpk) při trojfázovém zapojení do trojúhelníku. Využívá 3-fázového SSR relé [RGC3P60V20EDP SSC,V,PA,600V/3x20,OTP](https://www.enika.cz/rgc3p60v20edp-ssc-v-pa-600v-3x20-otp_z19318/), analogový [PWM převedník](https://aceautomation.eu/product/pwm010-5v-24v-pwm-input-to-0-5-10-v-analog-output-converter-module-integrated-din-rail-bracket/) a řídící jednotku ESP32 (DIN module SB), která komunikuje s Home Assistant a čte data z Victron Cerbo GX přes sfstar/hass-victron integraci.
 
 ## Hardware
 
@@ -17,7 +18,6 @@ Systém reguluje výkon topné spirály akumulační nádrže (bojleru) pomocí 
 | Baterie/invertor | Victron Cerbo GX | ✅ online (sfstar/hass-victron) |
 | Teplotní senzor | MQTT sensor (Kotelna P AKU) | ✅ funkční |
 
-> DFRobot GP8101S byl v projektu původně použit jako DAC, ale byl vyřazen. Podrobnosti a poučení viz [CHANGELOG.md](docs/CHANGELOG.md#historie-gp8101s-vyřazeno-z-projektu).
 
 ## Aktuální stav
 
