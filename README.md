@@ -19,13 +19,12 @@ Systém reguluje výkon topné spirály akumulační nádrže Dražice s [TPK 21
 | Baterie/invertor | Victron Cerbo GX | ✅ online (sfstar/hass-victron) |
 | Teplotní senzor | MQTT sensor (Kotelna P AKU) | ✅ funkční |
 
-
 ## Aktuální stav
 
 - **GPIO12** (pin 6 RJ45) – fyzicky vadný, nepoužíván (ověřeno testem – GPIO13 funguje bezchybně)
 - **GPIO13** (pin 4 RJ45) – SSR PWM výstup, 2kHz LEDC → ACE PWM010
 - **GPIO14** (pin 2 RJ45) – stavová LED, 1Hz, nezávislá na výkonovém PWM
-- Firmware **v3.3** nasazen, OTA přes ethernet
+- Firmware **v4.1** (limiter odběru po fázích + teplotní pojistka) nasazen přes OTA
 
 ## Signálový řetězec
 
@@ -103,6 +102,7 @@ Od USB nahoru:
 ## Regulační logika
 
 ### SOC regulace (solární přebytek)
+0. Teplotní pojistka (od v4.1): nad *MAX teplota AKU* (výchozí 70 °C) je solární větev vypnutá, znovu se povolí po poklesu o hysterezi (3 °C). Bez platné teploty je také vypnutá.
 1. Baterie dosáhne 100 % → nastaví `full_soc_reached = true`
 2. Lineární regulace výkonu v pásmu `SOC_KEEP ± SOC_SPREAD`
 3. SOC klesne pod `SOC_THRESHOLD` → regulace se deaktivuje
@@ -114,6 +114,21 @@ Od USB nahoru:
 
 ### Kombinace
 Výstup = `max(PID_výstup, SOC_výstup)` – vyhrává vyšší požadavek.
+
+### Limiter odběru ze sítě po fázích (od v4.0)
+Problém: Multiplus má na každé fázi omezený výkon (5 kW). Když na jedné fázi sepne bojler (2,3 kW) a k tomu běží patrona (3,1 kW na fázi), je to přes 5 kW a rozdíl se přisává ze sítě, zatímco ostatní fáze mohou exportovat. Přepnutí Multiphase regulation ve Victronu to nevyřeší, jde o kapacitu jedné fáze.
+
+Řešení v ESP:
+1. Čte `sensor.victron_vebus_activein_l1/l2/l3_power_227` (kladná = odběr ze sítě).
+2. `worst = max(L1, L2, L3)`. Když je `worst` nad prahem (výchozí 75 W) po dobu prodlevy (6 s), sníží „strop“ patrony o `0,8 × worst / (výkon patrony / 3)`.
+3. Patrona je symetrická, takže ubere výkon na všech fázích naráz.
+4. Po zásahu drží strop 60 s a pak ho zvedá pomalu (+1 % za 2 s), dokud je nejhorší fáze pod polovinou prahu.
+5. Výstup = `max( min(SOC větev, strop), termostat )`. Termostat se omezuje jen když je zapnutý přepínač *Limiter omezuje i termostat*.
+6. **Failsafe:** bez platných dat (senzor nedostupný, HA odpojeno, 5 min beze změny) je strop 0.
+
+Parametry (práh, prodleva, držení, výkon patrony) jsou čísla na webu a pamatují se po restartu. Manuální slider POWER OUT (obě regulace vypnuté) se limiterem neomezuje.
+
+Home Assistant řeší pomalé věci (Shelly bojlery ON/OFF, notifikace). Dynamic ESS ve Victronu s tímto limiterem nesouvisí, optimalizuje nákup a prodej podle cen.
 
 ## Webové rozhraní
 
@@ -133,6 +148,8 @@ http://[IP-ESP32]/update
 ├── README.md                    ← tento soubor
 ├── firmware/
 │   └── rgc3p-ems.yaml           ← aktuální firmware (jediný zdroj pravdy)
+├── homeassistant/
+│   └── boilery-pri-prebytku.yaml ← automatizace bojlerů DP(L1)/HP(L2), nahrazují 4 staré
 ├── docs/
 │   ├── CHANGELOG.md             ← historie verzí + poučení z GP8101S
 │   └── TODO.md
@@ -157,5 +174,7 @@ Aktuální seznam viz [docs/TODO.md](docs/TODO.md). Nejbližší kroky:
 | 3.0 | 2025-07-12 | Logování, verzování, zobrazení verze na webu |
 | 3.1–3.2 | 2025-08 | Ladění GP8101S → přechod na ACE PWM010, opraveno NPN-OC zapojení |
 | 3.3 | 2026-08-04 | Stavová LED (GPIO14), oprava zobrazení verze, `substitutions` |
+| 4.0 | 2026-10-10 | Limiter odběru ze sítě po fázích, failsafe, sjednocený výstup, oprava vypnutí regulací |
+| 4.1 | 2026-10-11 | Teplotní pojistka solární větve (MAX teplota AKU, hystereze, failsafe) |
 
 Podrobnosti a poučení z ladění: [docs/CHANGELOG.md](docs/CHANGELOG.md)

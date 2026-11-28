@@ -5,24 +5,29 @@
 # GPIO14 = stavová LED (pin 2 RJ45, jinak nevyužito) – 1Hz blikání pro obsluhu
 # GPIO12 = vadný, nepoužíván
 # ────────────────────────────────────────────────────────────────
-# Verze: 3.3  |  2026-08-04
-# v3.3: Vrácen stavový LED indikátor na GPIO14 (samostatná 1Hz PWM,
-#       oddělená od 2kHz výkonového PWM na GPIO13, které je pro oko
-#       neviditelné). Opravena "NA" chyba u Verze firmware (chybělo
-#       publish_state). Číslo verze nyní v substitutions – edituj
-#       jen na jednom místě nahoře.
-# v3.2: GP8101S vyřazen z projektu, nahrazen ACE PWM010, LEDC 2kHz,
-#       objeveno a opraveno správné NPN-OC zapojení (PWM– = signál,
-#       PWM+ = pevných 24V), odstraněna softwarová inverze
-# v3.1: Ladění frekvence LEDC pro GP8101S (neúspěšné, viz CHANGELOG)
-# v3.0: Přidáno logování, verzování, zobrazení verze na webu
+# Verze: 4.1  |  2026-10-11
+# v4.1: MAX TEPLOTA AKU – solární větev se vypne nad nastavenou teplotou
+#       (hystereze, failsafe při chybějící teplotě). Dřív SOC větev teplotu nehlídala.
+# v4.0: LIMITER ODBĚRU ZE SÍTĚ PO FÁZÍCH. Sleduje L1–L3 z Victronu
+#       (sensor.victron_vebus_activein_lX_power_227, kladná = odběr ze sítě).
+#       Když nejhorší fáze překročí práh po zadanou dobu, sníží "strop"
+#       patrony (patrona je symetrická = ubere na všech fázích naráz).
+#       Strop se zvedá zpět pomalu po prodlevě. Failsafe: bez platných dat
+#       (nedostupný senzor / odpojené HA / dlouho žádná změna) = strop 0.
+#       Limiter ve výchozím stavu omezuje jen solární větev, termostat
+#       jen na přepínač. Opraveno: po vypnutí obou regulací se výstup
+#       vrátí na 0 (dřív zůstal na poslední hodnotě).
+# v3.3: Stavová LED na GPIO14, oprava "NA" u verze, substitutions
+# v3.2: GP8101S vyřazen, ACE PWM010, LEDC 2kHz, správné NPN-OC zapojení
+# v3.1: Ladění frekvence LEDC pro GP8101S (neúspěšné)
+# v3.0: Logování, verzování, zobrazení verze na webu
 #
 # Podrobná historie: docs/CHANGELOG.md
 # Zapojení: hardware/wiring-notes.md
 # ════════════════════════════════════════════════════════════════
 
 substitutions:
-  fw_version: "3.3"
+  fw_version: "4.1"
 
 esphome:
   name: rgc3p-ems
@@ -95,6 +100,32 @@ globals:
     type: bool
     initial_value: 'false'
 
+  # Limiter odběru ze sítě
+  - id: limit_cap            # strop patrony 0.0–1.0 (1.0 = bez omezení)
+    type: float
+    initial_value: '1.0'
+  - id: worst_import         # nejhorší fáze [W], kladná = odběr ze sítě
+    type: float
+    initial_value: 'NAN'
+  - id: over_count           # kolik cyklů (po 2 s) v řadě je nad prahem
+    type: int
+    initial_value: '0'
+  - id: limit_hold_until     # do kdy (millis) se strop nezvedá
+    type: uint32_t
+    initial_value: '0'
+  - id: last_grid_update     # millis poslední změny některého ze senzorů L1–L3
+    type: uint32_t
+    initial_value: '0'
+  - id: failsafe_active
+    type: bool
+    initial_value: 'false'
+  - id: temp_block           # true = nádrž je přehřátá / bez teploty, solární větev zablokována
+    type: bool
+    initial_value: 'false'
+  - id: auto_was_active      # byla v minulém cyklu zapnutá nějaká regulace
+    type: bool
+    initial_value: 'false'
+
 # ─── Entity z Home Assistant ─────────────────────────────────────
 sensor:
   - platform: homeassistant
@@ -118,12 +149,68 @@ sensor:
         - lambda: |-
             ESP_LOGD("TEMP", "Teplota AKU: %.1f°C", x);
 
+  # Odběr po fázích (kladná hodnota = odběr ze sítě, záporná = dodávka)
+  - platform: homeassistant
+    id: grid_l1
+    entity_id: sensor.victron_vebus_activein_l1_power_227
+    internal: true
+    on_value:
+      then:
+        - lambda: |-
+            id(last_grid_update) = millis();
+
+  - platform: homeassistant
+    id: grid_l2
+    entity_id: sensor.victron_vebus_activein_l2_power_227
+    internal: true
+    on_value:
+      then:
+        - lambda: |-
+            id(last_grid_update) = millis();
+
+  - platform: homeassistant
+    id: grid_l3
+    entity_id: sensor.victron_vebus_activein_l3_power_227
+    internal: true
+    on_value:
+      then:
+        - lambda: |-
+            id(last_grid_update) = millis();
+
   - platform: template
     name: "SSR Level"
     id: ssr_level_sensor
     unit_of_measurement: ""
     update_interval: 1s
     lambda: return id(total_power).state;
+
+  - platform: template
+    name: "Nejhorsi faze - odber ze site"
+    id: worst_import_sensor
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: return id(worst_import);
+
+  - platform: template
+    name: "Strop patrony"
+    id: limit_cap_sensor
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: return id(limit_cap) * 100.0f;
+
+# ─── Binární senzory ─────────────────────────────────────────────
+binary_sensor:
+  # Spojení ESP ↔ Home Assistant (API)
+  - platform: status
+    name: "Spojeni s HA"
+    id: api_status
+    internal: true
+
+  - platform: template
+    name: "Limiter aktivni"
+    lambda: return id(limit_cap) < 0.99f;
 
 # ─── Textové senzory ──────────────────────────────────────────────
 text_sensor:
@@ -161,12 +248,29 @@ output:
           } else {
             id(pid_output_temp_value) = 0.0f;
           }
-          float combined = std::max(id(pid_output_temp_value), id(reg_soc_value));
-          id(total_power).publish_state(combined);
+          if (id(reg_soc_enable).state || id(pid_temp_enable).state) {
+            id(apply_output).execute();
+          }
+          ESP_LOGI("PID", "PID výstup=%.2f | strop=%.2f | SSR=%.2f",
+            state, id(limit_cap), id(total_power).state);
+
+# ─── Sjednocené nastavení výstupu ─────────────────────────────────
+# Jediné místo, kde se skládá výkon: solární větev (omezená stropem),
+# termostat (omezený stropem jen když je zapnut přepínač) a výsledek je
+# vyšší z obou.
+script:
+  - id: apply_output
+    mode: single
+    then:
+      - lambda: |-
+          float cap = id(limit_cap);
+          float therm = id(pid_output_temp_value);
+          float soc_part = std::min(id(reg_soc_value), cap);
+          float therm_part = id(limiter_thermostat).state ? std::min(therm, cap) : therm;
+          float combined = std::max(soc_part, therm_part);
           float lvl = (combined < 0.02f) ? 0.0f : combined;
+          id(total_power).publish_state(combined);
           id(ssr).set_level(lvl);
-          ESP_LOGI("PID", "PID výstup=%.2f | combined=%.2f | SSR=%.2f",
-            state, combined, lvl);
 
 # ─── ČÍSELNÉ VSTUPY ──────────────────────────────────────────────
 number:
@@ -191,6 +295,8 @@ number:
     initial_value: 0.0
     on_value:
       - lambda: |-
+          // Při zapnuté automatice výstup řídí apply_output
+          if (id(reg_soc_enable).state || id(pid_temp_enable).state) return;
           float lvl = (x < 0.02f) ? 0.0f : x;
           id(ssr).set_level(lvl);
           ESP_LOGI("MANUAL", "Manuální POWER OUT=%.2f | SSR=%.2f", x, lvl);
@@ -225,6 +331,79 @@ number:
     optimistic: true
     initial_value: 2.0
 
+  # ── Limiter: parametry (hodnoty se pamatují i po restartu) ──
+  - platform: template
+    name: "LIMITER prah odberu (W)"
+    id: lim_threshold
+    min_value: 0
+    max_value: 500
+    step: 5
+    mode: box
+    unit_of_measurement: "W"
+    optimistic: true
+    restore_value: true
+    initial_value: 75
+
+  - platform: template
+    name: "LIMITER prodleva nez zasahne (s)"
+    id: lim_delay
+    min_value: 2
+    max_value: 60
+    step: 2
+    mode: box
+    unit_of_measurement: "s"
+    optimistic: true
+    restore_value: true
+    initial_value: 6
+
+  - platform: template
+    name: "LIMITER drzeni stropu po zasahu (s)"
+    id: lim_hold
+    min_value: 0
+    max_value: 600
+    step: 10
+    mode: box
+    unit_of_measurement: "s"
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+
+  - platform: template
+    name: "MAX teplota AKU (C)"
+    id: max_temp
+    min_value: 40
+    max_value: 90
+    step: 1
+    mode: box
+    unit_of_measurement: "°C"
+    optimistic: true
+    restore_value: true
+    initial_value: 70
+
+  - platform: template
+    name: "MAX teplota hystereze (C)"
+    id: max_temp_hyst
+    min_value: 1
+    max_value: 15
+    step: 1
+    mode: box
+    unit_of_measurement: "°C"
+    optimistic: true
+    restore_value: true
+    initial_value: 3
+
+  - platform: template
+    name: "Vykon patrony celkem (W)"
+    id: patron_power
+    min_value: 1000
+    max_value: 20000
+    step: 100
+    mode: box
+    unit_of_measurement: "W"
+    optimistic: true
+    restore_value: true
+    initial_value: 9300
+
 # ─── HLAVNÍ SMYČKA (každé 2s) ────────────────────────────────────
 interval:
   - interval: 2s
@@ -250,8 +429,21 @@ interval:
             id(soc_flag).publish_state(false);
           }
 
+          // Teplotní pojistka solární větve (hystereze, failsafe bez teploty)
+          float t_now = id(temp).state;
+          if (std::isnan(t_now)) {
+            if (!id(temp_block)) ESP_LOGW("TEMP", "Teplota AKU nedostupná – solární větev blokována");
+            id(temp_block) = true;
+          } else if (t_now >= id(max_temp).state) {
+            if (!id(temp_block)) ESP_LOGW("TEMP", "Teplota AKU %.1f°C >= MAX %.0f°C – solární větev blokována", t_now, id(max_temp).state);
+            id(temp_block) = true;
+          } else if (id(temp_block) && t_now <= id(max_temp).state - id(max_temp_hyst).state) {
+            ESP_LOGI("TEMP", "Teplota AKU %.1f°C – solární větev odblokována", t_now);
+            id(temp_block) = false;
+          }
+
           // SOC regulace
-          if (!id(full_soc_reached) || !id(reg_soc_enable).state) {
+          if (!id(full_soc_reached) || !id(reg_soc_enable).state || id(temp_block)) {
             id(reg_soc_value) = 0.0f;
           } else {
             float low  = keep - spread;
@@ -267,13 +459,77 @@ interval:
             }
           }
 
-          // Kombinace – vyhrává vyšší
-          if (id(reg_soc_enable).state || id(pid_temp_enable).state) {
-            float combined = std::max(id(pid_output_temp_value), id(reg_soc_value));
-            id(total_power).publish_state(combined);
-            float lvl = (combined < 0.02f) ? 0.0f : combined;
-            id(ssr).set_level(lvl);
+          // ── LIMITER ODBĚRU ZE SÍTĚ (po fázích) ────────────────────
+          uint32_t now_ms = millis();
+          float l1 = id(grid_l1).state;
+          float l2 = id(grid_l2).state;
+          float l3 = id(grid_l3).state;
+          bool vals_ok = !std::isnan(l1) && !std::isnan(l2) && !std::isnan(l3);
+          bool link_ok = id(api_status).state;
+          bool fresh   = (now_ms - id(last_grid_update)) < 300000UL;  // 5 min bez změny = neplatná data
+          bool data_ok = vals_ok && link_ok && fresh;
+
+          float worst = vals_ok ? std::max(l1, std::max(l2, l3)) : NAN;
+          id(worst_import) = worst;
+
+          float cap = id(limit_cap);
+          if (!id(limiter_enable).state) {
+            cap = 1.0f;
+            id(over_count) = 0;
+            id(failsafe_active) = false;
+          } else if (!data_ok) {
+            // FAILSAFE: bez platných dat ze sítě patronu pro solární větev zastavit
+            if (!id(failsafe_active)) {
+              ESP_LOGW("LIMIT", "FAILSAFE: chybí data L1-L3 (ok=%d, HA=%d, cerstva=%d) – strop 0",
+                (int) vals_ok, (int) link_ok, (int) fresh);
+              id(failsafe_active) = true;
+            }
+            cap = 0.0f;
+            id(over_count) = 0;
+          } else {
+            if (id(failsafe_active)) {
+              ESP_LOGI("LIMIT", "Data ze sítě zpět – strop se zvedá postupně");
+              id(failsafe_active) = false;
+            }
+            float thr = id(lim_threshold).state;
+            float per_phase = id(patron_power).state / 3.0f;   // výkon patrony na jedné fázi při 100 %
+            float therm = id(pid_output_temp_value);
+            float request = id(limiter_thermostat).state ? std::max(therm, id(reg_soc_value)) : id(reg_soc_value);
+            float base = std::min(cap, request);               // co patrona skutečně žádá
+            int need = (int) std::ceil(id(lim_delay).state / 2.0f);
+
+            if (worst > thr) {
+              id(over_count)++;
+            } else {
+              id(over_count) = 0;
+            }
+
+            if (id(over_count) >= need && base > 0.02f) {
+              // Zásah: ubrat tolik, kolik chybí na nejhorší fázi (gain 0.8 proti překmitu)
+              float delta = 0.8f * worst / per_phase;
+              cap = std::max(0.0f, base - delta);
+              id(limit_hold_until) = now_ms + (uint32_t) (id(lim_hold).state * 1000.0f);
+              id(over_count) = 0;
+              ESP_LOGW("LIMIT", "ZÁSAH: nejhorší fáze %.0f W (L1=%.0f L2=%.0f L3=%.0f) → strop %.2f (z %.2f)",
+                worst, l1, l2, l3, cap, base);
+            } else if (cap < 1.0f && worst < thr * 0.5f && (int32_t) (now_ms - id(limit_hold_until)) >= 0) {
+              // Pomalý návrat stropu nahoru
+              cap = std::min(1.0f, cap + 0.01f);
+            }
           }
+          id(limit_cap) = cap;
+
+          // ── Výstup: jen když je zapnutá některá regulace ─────────
+          bool auto_on = id(reg_soc_enable).state || id(pid_temp_enable).state;
+          if (auto_on) {
+            id(apply_output).execute();
+          } else if (id(auto_was_active)) {
+            // Obě regulace právě vypnuty → výstup zpět na 0
+            id(total_power).publish_state(0.0f);
+            id(ssr).set_level(0.0f);
+            ESP_LOGI("EMS", "Obě regulace vypnuty – výstup 0");
+          }
+          id(auto_was_active) = auto_on;
 
           // LED stavový indikátor (GPIO14) – nezávisle na zdroji řízení výkonu
           // 2kHz na GPIO13 je pro oko neviditelné, proto samostatná pomalá LED
@@ -288,7 +544,7 @@ interval:
 
           // Logování stavu každé 2s
           ESP_LOGI("EMS",
-            "SOC=%.1f%%(keep=%.0f±%.0f thr=%.0f) | TEMP=%.1f°C | POWER=%.2f | PID=%.2f | REG_SOC=%.2f | FLAG=%s | SOC_EN=%s | PID_EN=%s",
+            "SOC=%.1f%%(keep=%.0f±%.0f thr=%.0f) | TEMP=%.1f°C | POWER=%.2f | PID=%.2f | REG_SOC=%.2f | FLAG=%s | SOC_EN=%s | PID_EN=%s | L1=%.0f L2=%.0f L3=%.0f W | STROP=%.2f%s%s",
             soc, keep, spread, id(soc_threshold).state,
             id(temp).state,
             id(total_power).state,
@@ -296,7 +552,11 @@ interval:
             id(reg_soc_value),
             id(full_soc_reached) ? "ON" : "OFF",
             id(reg_soc_enable).state ? "ON" : "OFF",
-            id(pid_temp_enable).state ? "ON" : "OFF"
+            id(pid_temp_enable).state ? "ON" : "OFF",
+            l1, l2, l3,
+            id(limit_cap),
+            id(failsafe_active) ? " FAILSAFE" : "",
+            id(temp_block) ? " TEMP_BLOCK" : ""
           );
 
 # ─── PŘEPÍNAČE ───────────────────────────────────────────────────
@@ -360,6 +620,28 @@ switch:
       - logger.log:
           level: INFO
           format: "SOC 100% FLAG: resetován – SOC pod threshold"
+
+  # Limiter odběru ze sítě – hlavní vypínač
+  - platform: template
+    name: "Limiter odberu ze site"
+    id: limiter_enable
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - logger.log:
+          level: INFO
+          format: "Limiter odběru: ZAPNUT"
+    turn_off_action:
+      - logger.log:
+          level: INFO
+          format: "Limiter odběru: VYPNUT"
+
+  # Má limiter omezovat i termostat (noční dohřev)? Výchozí: ne.
+  - platform: template
+    name: "Limiter omezuje i termostat"
+    id: limiter_thermostat
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
 
 # ─── PID TERMOSTAT ───────────────────────────────────────────────
 climate:

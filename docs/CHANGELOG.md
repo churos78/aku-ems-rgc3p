@@ -2,6 +2,24 @@
 
 Od verze 3.3 existuje firmware jako jediný soubor `firmware/rgc3p-ems.yaml` – historie verzí se sleduje zde a v git logu, ne přes samostatné `version-N.yaml` soubory.
 
+## v4.1 (2026-10-11)
+- **Oprava: solární větev (regulace podle SOC) nehlídala teplotu nádrže** a topila i při 77,5 °C (cíl termostatu 55 °C platí jen pro PID). Přidána teplotní pojistka:
+  - číslo *MAX teplota AKU (C)* (výchozí 70 °C) – nad ní se solární větev vypne
+  - číslo *MAX teplota hystereze (C)* (výchozí 3 °C) – znovu povolí až po poklesu
+  - chybějící teplota (senzor nedostupný) = solární větev blokována
+  - v logu příznak `TEMP_BLOCK`
+- Termostat (PID) beze změny, teplotu hlídal vždy
+
+## v4.0 (2026-10-10)
+- **Limiter odběru ze sítě po fázích** – sleduje `sensor.victron_vebus_activein_l1/l2/l3_power_227` (kladná = odběr ze sítě). Když nejhorší fáze překročí práh po zadanou dobu, sníží „strop“ patrony (patrona je symetrická, ubere se na všech fázích naráz). Důvod: při 5 kW Multiplusu na fázi stačí bojler 2,3 kW + patrona 3,1 kW na jedné fázi a rozdíl se začne přisávat ze sítě.
+- Strop se zvedá zpět pomalu (+1 % za 2 s) až po prodlevě po zásahu → bez kmitání
+- **Failsafe**: nedostupný senzor, odpojené HA nebo 5 min beze změny = strop 0 (solární větev se zastaví)
+- Limiter ve výchozím stavu omezuje jen solární větev; termostat jen po zapnutí přepínače „Limiter omezuje i termostat“
+- Nové entity: přepínače *Limiter odberu ze site*, *Limiter omezuje i termostat*; čísla *LIMITER prah odberu*, *LIMITER prodleva*, *LIMITER drzeni stropu*, *Vykon patrony celkem*; senzory *Nejhorsi faze*, *Strop patrony*, *Limiter aktivni*. Parametry limiteru se po restartu pamatují.
+- Skládání výstupu sjednoceno do jednoho scriptu `apply_output` (dřív tři kopie téhož kódu)
+- Oprava: po vypnutí obou regulací zůstával výstup na poslední hodnotě, nyní se vrací na 0
+- Rozšířený log každé 2 s o L1/L2/L3, strop a FAILSAFE; zásahy limiteru se logují zvlášť
+
 ## v3.3 (2026-08-04)
 - Vrácena stavová LED na GPIO14 (pin 2 RJ45) – samostatná 1Hz PWM, nezávislá na 2kHz výkonovém PWM (které je pro oko neviditelné)
 - Opravena chyba „NA" u senzoru Verze firmware (chybělo `text_sensor.template.publish` – `update_interval: never` bez publikace nikdy nenastaví hodnotu)
