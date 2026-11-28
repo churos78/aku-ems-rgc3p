@@ -58,6 +58,3 @@
 3. PID autotuning (`esphome.rgc3p_ems_climate_pid_autotune`), pak aktualizovat kp/ki/kd a vydat novou verzi.
 4. Ověřit kalibraci trimru OUT ADJ na PWM010 (přesně 10,0 V při POWER OUT = 1.0).
 5. `restore_value: true` pro SOC KEEP/THRESHOLD/SPREAD po ověření stability.
-
-## Související projekt
-Plán lokálního AI agenta na serveru ASUS PN40 (Debian 13, Docker) – popsat samostatně v `docs/` a sem doplnit odkaz.
