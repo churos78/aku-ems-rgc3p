@@ -148,8 +148,6 @@ http://[IP-ESP32]/update
 ├── README.md                    ← tento soubor
 ├── firmware/
 │   └── rgc3p-ems.yaml           ← aktuální firmware (jediný zdroj pravdy)
-├── homeassistant/
-│   └── boilery-pri-prebytku.yaml ← automatizace bojlerů DP(L1)/HP(L2), nahrazují 4 staré
 ├── docs/
 │   ├── CHANGELOG.md             ← historie verzí + poučení z GP8101S
 │   └── TODO.md

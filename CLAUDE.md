@@ -22,7 +22,7 @@
 - SOC: `sensor.victron_system_battery_soc_2`
 - Teplota AKU: `sensor.teplota_kotelna_p_aku`
 - Odběr po fázích (kladná = odběr ze sítě): `sensor.victron_vebus_activein_l1_power_227`, `..._l2_...`, `..._l3_...`
-- Bojlery DP (L1) / HP (L2): automatizace v `homeassistant/` (Shelly ON/OFF, SOC > 98 %, vypnutí při odběru > 150 W / SOC < 85 % / přehřátí / západ slunce − 1 h).
+- Bojlery DP (L1) / HP (L2) řeší Home Assistant mimo toto repo (Shelly ON/OFF); repo obsahuje jen věci k ESP firmwaru. Limiter na ně nemá přímý vliv.
 
 ## Regulační logika (firmware/rgc3p-ems.yaml)
 - Výstup = `max( min(SOC větev, strop), termostat )`; sjednoceno ve scriptu `apply_output`.
@@ -48,7 +48,6 @@
 ├── CLAUDE.md
 ├── README.md
 ├── firmware/rgc3p-ems.yaml
-├── homeassistant/boilery-pri-prebytku.yaml
 ├── docs/CHANGELOG.md, docs/TODO.md
 └── hardware/wiring-notes.md
 ```
@@ -58,8 +57,7 @@
 2. Ověřit, jak často sfstar/hass-victron obnovuje fázové senzory (cíl ≤ 5 s); při pomalém intervalu zvážit přímé Modbus TCP z ESP.
 3. PID autotuning (`esphome.rgc3p_ems_climate_pid_autotune`), pak aktualizovat kp/ki/kd a vydat novou verzi.
 4. Ověřit kalibraci trimru OUT ADJ na PWM010 (přesně 10,0 V při POWER OUT = 1.0).
-5. Nahradit 4 staré HA automatizace bojlerů souborem `homeassistant/boilery-pri-prebytku.yaml`.
-6. `restore_value: true` pro SOC KEEP/THRESHOLD/SPREAD po ověření stability.
+5. `restore_value: true` pro SOC KEEP/THRESHOLD/SPREAD po ověření stability.
 
 ## Související projekt
 Plán lokálního AI agenta na serveru ASUS PN40 (Debian 13, Docker) – popsat samostatně v `docs/` a sem doplnit odkaz.

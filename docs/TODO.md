@@ -5,11 +5,6 @@
 - [ ] Ověřit kalibraci trimru **OUT ADJ** na ACE PWM010 – při POWER OUT = 1.0 změřit multimetrem OUT+, mělo by být přesně 10,0V
 - [ ] Fyzicky označit stavovou LED (GPIO14 / pin 2 RJ45) v rozvaděči, ať obsluha ví co sleduje
 
-## Home Assistant
-
-- [ ] Nahradit 4 staré automatizace bojlerů souborem `homeassistant/boilery-pri-prebytku.yaml`, ověřit, že registry ID entit fungují (jinak použít `switch.xxx`)
-- [ ] Sledovat chování: pečení na L3 → limiter sníží patronu → přetok na L1/L2 → zapnutí bojlerů
-
 ## Firmware
 
 - [ ] **Naladit limiter odběru (v4.0)** po nasazení – sledovat log (`ZÁSAH`, `STROP`), případně upravit práh (75 W), prodlevu (6 s), držení stropu (60 s). Gain zásahu 0,8 je v kódu a nemusí sedět na nelineární fázové řízení RGC3P.
